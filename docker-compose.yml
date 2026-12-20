@@ -1,0 +1,103 @@
+name: multienv
+
+# Same log settings for every container (log files are rotated so they don't fill the disk)
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # ---------- Database ----------
+  mongo:
+    image: mongo:7
+    container_name: multienv-mongo
+    volumes:
+      - mongo-data:/data/db          # keeps the tickets when containers are recreated
+    networks:
+      - backend-net                  # only the backends can reach the database
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    logging: *default-logging
+
+  # ---------- Backend: development ----------
+  backend-dev:
+    build: ./backend/dev
+    image: multienv/backend-dev:1.0
+    container_name: multienv-backend-dev
+    env_file: ./backend/dev/.env
+    ports:
+      - "3001:3001"
+    networks:
+      - backend-net
+      - frontend-net
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:3001/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    logging: *default-logging
+
+  # ---------- Backend: production ----------
+  backend-prod:
+    build: ./backend/prod
+    image: multienv/backend-prod:1.0
+    container_name: multienv-backend-prod
+    env_file: ./backend/prod/.env
+    ports:
+      - "3002:3002"
+    networks:
+      - backend-net
+      - frontend-net
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:3002/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    logging: *default-logging
+
+  # ---------- Frontend (React build served by Nginx) ----------
+  frontend:
+    build: ./frontend
+    image: multienv/frontend:1.0
+    container_name: multienv-frontend
+    ports:
+      - "3000:3000"
+    networks:
+      - frontend-net
+    depends_on:
+      backend-dev:
+        condition: service_healthy
+      backend-prod:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    logging: *default-logging
+
+networks:
+  frontend-net:                      # frontend <-> backends
+    driver: bridge
+  backend-net:                       # backends <-> mongo
+    driver: bridge
+
+volumes:
+  mongo-data:

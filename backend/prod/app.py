@@ -62,5 +62,15 @@ def get_tickets():
     
     return jsonify({"tasks": todos, "environment": "Production"})
 
+@app.route('/health')
+def health():
+    """Used by Docker healthcheck: checks that the app can reach MongoDB"""
+    try:
+        mongo.cx.admin.command('ping')
+        return jsonify({"status": "ok", "environment": "Production", "database": "connected"})
+    except Exception as e:
+        app.logger.error("Health check failed - cannot reach MongoDB: %s", e)
+        return jsonify({"status": "error", "environment": "Production", "database": "disconnected"}), 503
+
 if __name__ == '__main__':
     app.run(host="0.0.0.0", port=3002 , debug=True)
